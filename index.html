@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>霓虹战机 - 可正常游戏</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:#050515;color:#fff;display:flex;justify-content:center;align-items:center;min-height:100vh}
+  .box{width:100%;max-width:700px;text-align:center}
+  h1{color:#0ff;margin:10px 0;text-shadow:0 0 10px #0ff}
+  .tip{color:#aaa;margin-bottom:10px}
+  canvas{border:2px solid #0ff;background:#000;width:100%;border-radius:8px}
+  .ui{display:flex;justify-content:space-between;margin-top:10px;padding:0 10px}
+  .stat{color:#0ff;background:#0ff1;padding:5px 10px;border-radius:20px}
+  button{background:#0ff;color:#000;border:none;padding:6px 14px;border-radius:20px;font-weight:bold}
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>霓虹战机</h1>
+  <div class="tip">鼠标控制移动，点击射击，敌人会发射子弹！</div>
+  <canvas id="game" width="700" height="500"></canvas>
+  <div class="ui">
+    <div class="stat">分数 <span id="score">0</span></div>
+    <div class="stat">生命 <span id="life">3</span></div>
+    <div class="stat">波次 <span id="wave">1</span></div>
+    <button onclick="start()">开始游戏</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+let game = { run:false, score:0, life:3, wave:1 };
+let player = { x:300, y:450, w:60, h:20, color:'#0ff' };
+let bullets = [];
+let enemies = [];
+let particles = [];
+
+// 鼠标控制
+canvas.addEventListener('mousemove', (e)=>{
+  if(!game.run) return;
+  const rect = canvas.getBoundingClientRect();
+  player.x = e.clientX - rect.left - player.w/2;
+  if(player.x < 0) player.x = 0;
+  if(player.x > canvas.width - player.w) player.x = canvas.width - player.w;
+});
+
+// 点击射击
+canvas.addEventListener('click', ()=>{
+  if(!game.run) return;
+  bullets.push({
+    x: player.x + player.w/2, y: player.y-10,
+    w:4, h:10, color:'#0ff', speed:-8, team:0
+  });
+});
+
+// 敌人生成
+function spawnEnemies() {
+  let count = 4;
+  for(let i=0; i<count; i++){
+    enemies.push({
+      x: Math.random()*(canvas.width-60)+30,
+      y: 30 + Math.random()*60,
+      w:40, h:20, color:'#f0f', speed:1,
+      hp:1, fireDelay:2000, lastFire:0
+    });
+  }
+}
+
+// 碰撞检测
+function coll(a,b){
+  return a.x < b.x+b.w && a.x+a.w > b.x &&
+         a.y < b.y+b.h && a.y+a.h > b.y;
+}
+
+// 爆炸效果
+function boom(x,y,color){
+  for(let i=0; i<8; i++){
+    particles.push({
+      x,y, vx:(Math.random()-0.5)*4, vy:(Math.random()-0.5)*4,
+      color, alpha:1
+    });
+  }
+}
+
+// 游戏主循环
+function loop(t){
+  ctx.fillStyle='#000';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  if(!game.run){
+    ctx.fillStyle='#fff';
+    ctx.font='30px Arial';
+    ctx.textAlign='center';
+    ctx.fillText('点击开始游戏', canvas.width/2, 250);
+    requestAnimationFrame(loop);
+    return;
+  }
+
+  // 子弹移动
+  for(let i=bullets.length-1; i>=0; i--){
+    let b = bullets[i];
+    b.y += b.speed;
+    if(b.y < -10 || b.y > canvas.height+10) bullets.splice(i,1);
+  }
+
+  // 敌人移动 + 敌人发射子弹（关键！）
+  for(let i=enemies.length-1; i>=0; i--){
+    let e = enemies[i];
+    e.y += e.speed;
+
+    // 敌人发射子弹！！！
+    if(t - e.lastFire > e.fireDelay){
+      bullets.push({
+        x: e.x+e.w/2, y:e.y+e.h,
+        w:4, h:10, color:'#f0f', speed:6, team:1
+      });
+      e.lastFire = t;
+    }
+
+    // 敌人跑到底部 → 掉血
+    if(e.y > canvas.height-50){
+      game.life--;
+      boom(e.x,e.y,'#f33');
+      enemies.splice(i,1);
+      updateUI();
+      checkGameOver();
+    }
+  }
+
+  // 子弹击中逻辑
+  for(let i=bullets.length-1; i>=0; i--){
+    let b = bullets[i];
+    if(b.team === 0){
+      for(let j=enemies.length-1; j>=0; j--){
+        let e = enemies[j];
+        if(coll(b,e)){
+          bullets.splice(i,1);
+          e.hp--;
+          boom(b.x,b.y,'#0ff');
+          if(e.hp <= 0){
+            boom(e.x,e.y,'#f0f');
+            game.score += 10;
+            enemies.splice(j,1);
+          }
+          updateUI();
+          break;
+        }
+      }
+    } else {
+      if(coll(b,player)){
+        bullets.splice(i,1);
+        game.life--;
+        boom(player.x,player.y,'#f33');
+        updateUI();
+        checkGameOver();
+      }
+    }
+  }
+
+  // 粒子动画
+  for(let i=particles.length-1; i>=0; i--){
+    let p = particles[i];
+    p.x += p.vx; p.y += p.vy; p.alpha -= 0.02;
+    if(p.alpha <= 0) particles.splice(i,1);
+  }
+
+  // 下一波
+  if(enemies.length === 0){
+    game.wave++;
+    spawnEnemies();
+  }
+
+  // 绘制玩家
+  ctx.fillStyle = player.color;
+  ctx.shadowColor = player.color;
+  ctx.shadowBlur = 15;
+  ctx.fillRect(player.x, player.y, player.w, player.h);
+  ctx.shadowBlur = 0;
+
+  // 绘制子弹
+  bullets.forEach(b=>{
+    ctx.fillStyle = b.color;
+    ctx.fillRect(b.x-b.w/2, b.y, b.w, b.h);
+  });
+
+  // 绘制敌人
+  enemies.forEach(e=>{
+    ctx.fillStyle = e.color;
+    ctx.fillRect(e.x, e.y, e.w, e.h);
+  });
+
+  // 绘制爆炸
+  particles.forEach(p=>{
+    ctx.fillStyle = p.color + Math.floor(p.alpha*255).toString(16).padStart(2,'0');
+    ctx.fillRect(p.x-2,p.y-2,4,4);
+  });
+
+  requestAnimationFrame(loop);
+}
+
+function updateUI(){
+  document.getElementById('score').innerText = game.score;
+  document.getElementById('life').innerText = game.life;
+  document.getElementById('wave').innerText = game.wave;
+}
+
+function checkGameOver(){
+  if(game.life <= 0){
+    game.run = false;
+    alert('游戏结束！得分：'+game.score);
+  }
+}
+
+function start(){
+  game.run = true;
+  game.score = 0;
+  game.life = 3;
+  game.wave = 1;
+  bullets = [];
+  enemies = [];
+  particles = [];
+  spawnEnemies();
+  updateUI();
+}
+
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
